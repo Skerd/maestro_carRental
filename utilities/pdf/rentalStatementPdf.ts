@@ -20,7 +20,7 @@ export type StatementInvoice = {
 };
 
 /**
- * One page listing a business account's invoices for a month, dated in the company's time zone, with one exact total
+ * One page listing a business account's invoices for a month (no words of its own, so amounts keep English separators, D215), dated in the company's time zone, with one exact total
  * per currency (amounts in different currencies are never added together).
  */
 export async function generateRentalStatementPdf(

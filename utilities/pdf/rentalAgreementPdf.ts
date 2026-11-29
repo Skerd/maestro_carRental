@@ -38,13 +38,13 @@ export async function generateRentalAgreementPdf(reservation: IRentalReservation
     const signatureId = reservation.agreement?.signature ? nestedEntityToRef(reservation.agreement.signature) : undefined;
     const [company, currency, config, damages, protection, signatureMedia] = await Promise.all([
         companyService.findById(companyId, {}, undefined, "name"),
-        currencyService.findById(nestedEntityToRef(reservation.pricing.currency), {}, undefined, "abbreviation"),
+        currencyService.findById(nestedEntityToRef(reservation.pricing.currency), {}, undefined, "abbreviation decimalPlaces"),
         carRentalConfigService.findOne({company: companyId, deletedAt: null}, {}, undefined, "termsText"),
         vehicleDamageService.find({_id: {$in: reservation.handover?.acknowledgedDamages ?? []}}, {}, undefined, "area severity description"),
         rentalExtraService.findOne({_id: {$in: reservation.extras.map((line) => nestedEntityToRef(line.extra))}, kind: "protection"}, {}, undefined, "name excessAmount"),
         signatureId ? mediaService.findOne({_id: signatureId, company: companyId}, {}, undefined, "fileId mimeType") : null,
     ]);
-    const money = (amount: MoneyInput) => pdfMoney(decimalToNumber(amount) ?? 0, currency?.abbreviation);
+    const money = (amount: MoneyInput) => pdfMoney(decimalToNumber(amount) ?? 0, currency?.abbreviation, currency?.decimalPlaces, languageCode);
     const {timezone} = reservation.snapshot;
     const doc = await PDFDocument.create();
     const w = new PdfWriter(doc, await embedStandardFonts(doc));
