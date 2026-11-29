@@ -94,7 +94,7 @@ import {
     busyUntil,
     freeVehiclesInCategory,
 } from "@carRentalModule/utilities/services/rentalAvailability";
-import {carToStorefront, freeExactCars, publicCars} from "@carRentalModule/utilities/services/rentalStorefrontCars";
+import {carToStorefront, classCars, classModels, freeExactCars, publicCars} from "@carRentalModule/utilities/services/rentalStorefrontCars";
 import {
     createRentalReservation,
     effectivePaymentPolicy,
@@ -382,6 +382,9 @@ router.post(
             const online = onlinePaymentAvailable();
             const categoryById = new Map(categories.map((category) => [String(category._id), category]));
             const cars = await publicCars(company._id, categories);
+            // Each class's cars by model, listed like cars beside the ones rented on their own (D214).
+            const classes = categories.filter((category) => category.soldAsClass !== false);
+            const carsOfClasses = await classCars([company._id], classes);
             return {
                 data: {
                     company: {
@@ -430,6 +433,7 @@ router.post(
                     })),
                     categories: categories.map(categoryToStorefront),
                     cars: cars.map((car) => carToStorefront(car, categoryById.get(String(nestedEntityToRef(car.category)))!)),
+                    models: classes.flatMap((category) => classModels(category, carsOfClasses)),
                     extras: extras.map((extra) => ({
                         _id: extra._id.toString(),
                         name: extra.name,
@@ -546,8 +550,10 @@ router.post(
             const now = new Date();
 
             // A group that only heads its cars rented on their own is not offered as a class (D198).
+            const classes = categories.filter((category) => category.soldAsClass !== false);
+            const carsOfClasses = await classCars([company._id], classes);
             const results = await Promise.all(
-                categories.filter((category) => category.soldAsClass !== false).map(async (category) => {
+                classes.map(async (category) => {
                     const free = await freeVehiclesInCategory({
                         companyId: company._id,
                         categoryId: category._id,
@@ -558,7 +564,12 @@ router.post(
                     const quote = quoteTrip(config, category, [], trip, {
                         languageCode,
                     });
-                    return {category, available: free.length > 0, quote};
+                    // The models free for the trip (D214); a class free only through its cars rented on their own
+                    // still lists its own models, as it is booked with them first when they come back.
+                    const freeIds = new Set(free.map(String));
+                    const freeCars = carsOfClasses.filter((car) => freeIds.has(String(car._id)));
+                    const models = classModels(category, freeCars.length ? freeCars : carsOfClasses);
+                    return {category, available: free.length > 0, quote, models};
                 }),
             );
             const day = localDateOf(
@@ -589,6 +600,7 @@ router.post(
                         category: categoryToStorefront(row.category),
                         available: row.available,
                         quote: {...row.quote, currency},
+                        models: row.models,
                     })),
                     cars: cars.map(({car, category, carTransfer}) => ({
                         car: carToStorefront(car, category),

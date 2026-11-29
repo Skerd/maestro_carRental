@@ -211,6 +211,8 @@ describe("car rental demo seed", () => {
         // Every car carries its photos (placeholders when offline).
         const car = await Vehicle.findOne({plate: "AA101DM"});
         expect(car!.images.length).toBe(3);
+        // Class cars too show their model's stock photos publicly: each model has its own card (D214).
+        expect(await Vehicle.countDocuments({listedAlone: {$ne: true}, "listingImages.0": {$exists: false}})).toBe(0);
         expect(car!.odometerKm).toBeGreaterThan(0);
     }), DEMO_SEED_TIMEOUT_MS);
 

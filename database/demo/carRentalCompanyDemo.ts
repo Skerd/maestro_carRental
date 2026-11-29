@@ -335,9 +335,10 @@ export async function seedCarRentalDemoData(
                     dailyRate: undefined,
                     weekendDailyRate: undefined,
                     depositAmount: undefined,
-                    // Rented on its own (D198): its public photos are the stock photos of its model, which show no plate of ours.
+                    // Its public photos are the stock photos of its model, which show no plate of ours: a car rented on its
+                    // own (D198) and a class's model card (D214) both show the model, not the class.
                     ...listing,
-                    listingImages: listing.listedAlone ? photos : [],
+                    listingImages: photos,
                 },
                 {
                     // Only on insert: a re-run keeps the readings the bookings left.

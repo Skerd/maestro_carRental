@@ -7,7 +7,9 @@ import {catalogItems, catalogRating, configCurrencies, filterValue, idClause, it
 import {effectiveVehicleRates, vehicleListingTitle} from "armonia/src/modules/carRental/helpers/vehicleRates";
 import type {IVehicle} from "@carRentalModule/database/schemas/vehicle/vehicle";
 import {vehicleService} from "@carRentalModule/database/schemas/vehicle/vehicle.service";
-import {freeExactCars} from "@carRentalModule/utilities/services/rentalStorefrontCars";
+import {classCars, classModels, freeExactCars} from "@carRentalModule/utilities/services/rentalStorefrontCars";
+import type {PortalCatalogItem} from "armonia/src/modules/core/api/portal/public/portal/portal.dto";
+import type {RentalStorefrontModel} from "armonia/src/modules/carRental/api/carRental/public/rentalStorefront/rentalStorefront.response.types";
 import {nestedEntityToRef} from "@coreModule/utilities/mappers/common.mapper";
 import {rentalReviewService} from "@carRentalModule/database/schemas/rentalReview/rentalReview.service";
 import {addressCitiesByCompany, portalListedCompanyIds, type PortalScope} from "@coreModule/utilities/marketing/portalCompanies";
@@ -64,8 +66,8 @@ function categoryClause({companyIds, query, filters}: PortalBrowseParams): Recor
 }
 
 /**
- * Without dates: the public car classes at their daily rate; each opens the company's rental site. `narrowing` keeps only
- * the classes a "new since" ask is about.
+ * A class's own card at its daily rate: what a class page names (D181) when it names no model. The portal's lists show
+ * the class's models instead (D214). `narrowing` picks the class.
  */
 async function browseCategories(params: PortalBrowseParams, narrowing: Record<string, unknown> = {}) {
     const currencies = await configCurrencies(CarRentalConfig, params.companyIds);
@@ -98,7 +100,7 @@ async function browseCategories(params: PortalBrowseParams, narrowing: Record<st
     return {items, total};
 }
 
-type AvailableCar = {company: ObjectId; category: IVehicleCategory; total: number; currency: string; city?: string; tripQuery: string};
+type AvailableCar = {company: ObjectId; category: IVehicleCategory; total: number; currency: string; city?: string; tripQuery: string; freeIds: Set<string>};
 
 /**
  * The company's cars free for the trip, at the first of its pickup locations in `city`
@@ -129,43 +131,12 @@ async function availableInCompany(companyId: ObjectId, trip: RentalPortalTripTyp
             const free = await freeVehiclesInCategory({companyId, categoryId: category._id, start: resolved.pickupAt, end, now});
             if (free.length === 0) return null;
             const total = quoteTrip(config, category, [], resolved, {languageCode: params.languageCode}).grandTotal;
-            return {company: companyId, category, total, currency: currency.abbreviation, city: location.address?.city?.name, tripQuery};
+            return {company: companyId, category, total, currency: currency.abbreviation, city: location.address?.city?.name, tripQuery, freeIds: new Set(free.map(String))};
         }));
         const available = cars.filter((car): car is AvailableCar => car !== null);
         if (available.length > 0) return available;
     }
     return [];
-}
-
-/** With dates: the cars free for the trip across companies, priced for it; each opens its booking page. */
-async function browseAvailable(params: PortalBrowseParams, trip: RentalPortalTripType) {
-    const {priceMin, priceMax, sort} = params;
-    const cars = (await Promise.all(params.companyIds.slice(0, TRIP_COMPANIES_MAX).map((companyId) => availableInCompany(companyId, trip, params)))).flat();
-    // Trip prices are compared only between companies charging in one currency.
-    const comparable = new Set(samePriceCurrencyCompanies(
-        cars.map((car) => car.company),
-        new Map(cars.map((car) => [car.company.toString(), car.currency])),
-        params,
-    ).map(String));
-    const found = cars
-        .filter((car) => comparable.has(car.company.toString()))
-        .filter((car) => (priceMin == null || car.total >= priceMin) && (priceMax == null || car.total <= priceMax));
-    if (sort === "priceAsc") found.sort((a, b) => a.total - b.total);
-    if (sort === "priceDesc") found.sort((a, b) => b.total - a.total);
-    const ratings = await rentalReviewService.publishedRatingsByCategory(params.companyIds);
-    const items = await catalogItems(found.slice(params.skip, params.skip + params.limit), (car) => ({
-        kind: "vehicleCategory",
-        id: car.category._id.toString(),
-        title: car.category.name,
-        subtitle: classSubtitle(car.category, params.languageCode),
-        image: publicMediaUrl(car.category.images?.[0]),
-        price: {amount: car.total, currency: car.currency},
-        city: car.city,
-        ...catalogRating(ratings.get(car.category._id.toString())?.average, ratings.get(car.category._id.toString())?.count),
-        section: "carRental",
-        path: `/categories/${car.category.slug || car.category._id}?${car.tripQuery}`,
-    }));
-    return {items, total: found.length};
 }
 
 /** At most this many cars rented on their own are read per browse: their price depends on their group, so they are sorted in memory. */
@@ -214,88 +185,213 @@ async function listedCars(params: PortalBrowseParams, companyIds: ObjectId[], na
 /** Without dates: the cars rented on their own at their day price; each opens its page on the company's rental site. */
 async function browseCars(params: PortalBrowseParams, narrowing: Record<string, unknown> = {}) {
     const currencies = await configCurrencies(CarRentalConfig, params.companyIds);
-    const rows = (await listedCars(params, samePriceCurrencyCompanies(params.companyIds, currencies, params), narrowing))
+    return pageOf(await exactRows(params, samePriceCurrencyCompanies(params.companyIds, currencies, params), currencies, narrowing), params);
+}
+
+/** With dates: one company's cars rented on their own free for the trip, at a pickup location in `city`, priced for it. */
+async function exactTripRows(companyId: ObjectId, trip: RentalPortalTripType, params: PortalBrowseParams): Promise<CarRow[]> {
+    const config = await carRentalConfigService.findOne({company: companyId, deletedAt: null}, {});
+    const currency = config ? await currencyOf(config, params.languageCode).catch(() => null) : null;
+    if (!config || !currency) return [];
+    const rows = await listedCars(params, [companyId], {});
+    if (!rows.length) return [];
+    const where = params.city?.toLowerCase();
+    const locations = (await rentalLocationService.findPortalLocations(companyId))
+        .filter((location) => !where || (location.address?.city?.name ?? "").toLowerCase().includes(where));
+    const placed = new Set<string>();
+    const found: CarRow[] = [];
+    for (const location of locations) {
+        const id = location._id.toString();
+        let resolved;
+        try {
+            resolved = await resolveRentalTrip({...trip, pickupLocation: id, returnLocation: id}, config, {companyId, languageCode: params.languageCode, online: true});
+        } catch {
+            continue;
+        }
+        const free = await freeExactCars({
+            companyId,
+            config,
+            cars: rows.map((row) => row.car).filter((car) => !placed.has(String(car._id))),
+            categories: new Map(rows.map((row) => [String(row.group._id), row.group])),
+            trip: resolved,
+            end: busyUntil(resolved.returnAt, config.turnaroundBufferMinutes),
+            now: new Date(),
+            languageCode: params.languageCode,
+        });
+        const tripQuery = new URLSearchParams({pickupLocation: id, returnLocation: id, ...trip}).toString();
+        for (const {car, category, carTransfer} of free) {
+            placed.add(String(car._id));
+            const total = quoteTrip(config, category, [], resolved, {languageCode: params.languageCode, exactVehicle: car, carTransfer}).grandTotal;
+            found.push({
+                company: companyId,
+                currency: currency.abbreviation,
+                price: total,
+                created: car.createdAt?.getTime() ?? 0,
+                item: {
+                    kind: "vehicle",
+                    id: car._id.toString(),
+                    title: vehicleListingTitle(car),
+                    subtitle: carSubtitle(car, category, params.languageCode),
+                    image: carImage(car, category),
+                    price: {amount: total, currency: currency.abbreviation},
+                    city: location.address?.city?.name,
+                    section: "carRental",
+                    path: `/cars/${car._id.toString()}?${tripQuery}`,
+                },
+            });
+        }
+    }
+    return found;
+}
+
+/**
+ * One car in the merged list (D214): a car rented on its own, or a model a class is booked with. `price` sorts and
+ * filters (a day price without dates, the trip's total with them); `created` orders "newest".
+ */
+type CarRow = {company: ObjectId; currency?: string; price: number; created: number; item: Omit<PortalCatalogItem, "company">};
+
+/** "Fiat Panda" of a class (D214): booked as the class; its page, not the card, warns the car may be a similar one. */
+function modelItem(model: RentalStorefrontModel, category: IVehicleCategory, languageCode: string, price: PortalCatalogItem["price"], extra: {city?: string; tripQuery?: string; rating?: ReturnType<typeof catalogRating>} = {}): Omit<PortalCatalogItem, "company"> {
+    const page = `/categories/${category.slug || category._id.toString()}`;
+    const query = [new URLSearchParams({model: model.title}).toString(), extra.tripQuery].filter(Boolean).join("&");
+    return {
+        kind: "vehicle",
+        id: `${category._id.toString()}~${model.make}~${model.model}`.toLowerCase(),
+        title: model.title,
+        subtitle: [category.name, classSubtitle(category, languageCode)].join(" · "),
+        ...(model.image ? {image: model.image} : {}),
+        ...(price ? {price} : {}),
+        ...(extra.city ? {city: extra.city} : {}),
+        ...(extra.rating ?? {}),
+        section: "carRental",
+        path: `${page}?${query}`,
+    };
+}
+
+/** Without dates: the classes' models at their class's day price, matching the query on the model or the class. */
+async function modelRows(params: PortalBrowseParams, companyIds: ObjectId[], currencies: Map<string, string>, narrowing: Record<string, unknown>): Promise<CarRow[]> {
+    const clause: Record<string, unknown> = {...categoryClause({...params, query: undefined, companyIds}), soldAsClass: {$ne: false}, ...narrowing};
+    const price = priceRange(params.priceMin, params.priceMax);
+    if (price) clause.dailyRate = price;
+    const classes = await vehicleCategoryService.find(clause, {}, undefined, undefined, {sortOrder: 1, name: 1});
+    const [cars, ratings] = await Promise.all([classCars(companyIds, classes), rentalReviewService.publishedRatingsByCategory(companyIds)]);
+    const query = params.query?.toLowerCase();
+    return classes.flatMap((category) => {
+        const company = nestedEntityToRef(category.company)!;
+        const currency = currencies.get(company.toString());
+        const rating = ratings.get(category._id.toString());
+        return classModels(category, cars)
+            .filter((model) => !query || model.title.toLowerCase().includes(query) || category.name.toLowerCase().includes(query))
+            .map((model) => ({
+                company,
+                price: category.dailyRate,
+                created: category.createdAt?.getTime() ?? 0,
+                item: modelItem(model, category, params.languageCode, currency ? {amount: category.dailyRate, currency, per: "day"} : undefined, {rating: catalogRating(rating?.average, rating?.count)}),
+            }));
+    });
+}
+
+/** Without dates: the cars rented on their own at their day price. */
+async function exactRows(params: PortalBrowseParams, companyIds: ObjectId[], currencies: Map<string, string>, narrowing: Record<string, unknown>): Promise<CarRow[]> {
+    const rows = (await listedCars(params, companyIds, narrowing))
         .filter((row) => (params.priceMin == null || row.dailyRate >= params.priceMin) && (params.priceMax == null || row.dailyRate <= params.priceMax));
-    if (params.sort === "priceAsc") rows.sort((a, b) => a.dailyRate - b.dailyRate);
-    if (params.sort === "priceDesc") rows.sort((a, b) => b.dailyRate - a.dailyRate);
-    const items = await catalogItems(rows.slice(params.skip, params.skip + params.limit), ({car, group, company, dailyRate}) => {
+    return rows.map(({car, group, company, dailyRate}) => {
         const currency = currencies.get(company.toString());
         return {
-            kind: "vehicle",
-            id: car._id.toString(),
-            title: vehicleListingTitle(car),
-            subtitle: carSubtitle(car, group, params.languageCode),
-            image: carImage(car, group),
-            ...(currency ? {price: {amount: dailyRate, currency, per: "day" as const}} : {}),
-            section: "carRental",
-            path: `/cars/${car._id.toString()}`,
+            company,
+            price: dailyRate,
+            created: car.createdAt?.getTime() ?? 0,
+            item: {
+                kind: "vehicle",
+                id: car._id.toString(),
+                title: vehicleListingTitle(car),
+                subtitle: carSubtitle(car, group, params.languageCode),
+                image: carImage(car, group),
+                ...(currency ? {price: {amount: dailyRate, currency, per: "day" as const}} : {}),
+                section: "carRental",
+                path: `/cars/${car._id.toString()}`,
+            },
         };
     });
+}
+
+/** The merged rows sorted (price or newest) and paged, as catalog items. */
+async function pageOf(rows: CarRow[], params: PortalBrowseParams) {
+    if (params.sort === "priceAsc") rows.sort((a, b) => a.price - b.price);
+    else if (params.sort === "priceDesc") rows.sort((a, b) => b.price - a.price);
+    else rows.sort((a, b) => b.created - a.created);
+    const items = await catalogItems(rows.slice(params.skip, params.skip + params.limit), (row) => row.item);
     return {items, total: rows.length};
 }
 
-/** With dates: the cars rented on their own free for the trip, at a pickup location in `city`, priced for it. */
-async function browseAvailableCars(params: PortalBrowseParams, trip: RentalPortalTripType) {
-    const found: {car: IVehicle; group: IVehicleCategory; company: ObjectId; total: number; currency: string; city?: string; tripQuery: string}[] = [];
-    for (const companyId of params.companyIds.slice(0, TRIP_COMPANIES_MAX)) {
-        const config = await carRentalConfigService.findOne({company: companyId, deletedAt: null}, {});
-        const currency = config ? await currencyOf(config, params.languageCode).catch(() => null) : null;
-        if (!config || !currency) continue;
-        const rows = await listedCars(params, [companyId], {});
-        if (!rows.length) continue;
-        const where = params.city?.toLowerCase();
-        const locations = (await rentalLocationService.findPortalLocations(companyId))
-            .filter((location) => !where || (location.address?.city?.name ?? "").toLowerCase().includes(where));
-        const placed = new Set<string>();
-        for (const location of locations) {
-            const id = location._id.toString();
-            let resolved;
-            try {
-                resolved = await resolveRentalTrip({...trip, pickupLocation: id, returnLocation: id}, config, {companyId, languageCode: params.languageCode, online: true});
-            } catch {
-                continue;
-            }
-            const free = await freeExactCars({
-                companyId,
-                config,
-                cars: rows.map((row) => row.car).filter((car) => !placed.has(String(car._id))),
-                categories: new Map(rows.map((row) => [String(row.group._id), row.group])),
-                trip: resolved,
-                end: busyUntil(resolved.returnAt, config.turnaroundBufferMinutes),
-                now: new Date(),
-                languageCode: params.languageCode,
-            });
-            const tripQuery = new URLSearchParams({pickupLocation: id, returnLocation: id, ...trip}).toString();
-            for (const {car, category, carTransfer} of free) {
-                placed.add(String(car._id));
-                const total = quoteTrip(config, category, [], resolved, {languageCode: params.languageCode, exactVehicle: car, carTransfer}).grandTotal;
-                found.push({car, group: category, company: companyId, total, currency: currency.abbreviation, city: location.address?.city?.name, tripQuery});
-            }
-        }
-    }
+/** What a "new since" ask keeps: the cars and the classes it is about, and the models when it names some. */
+type CarNarrowing = {cars?: Record<string, unknown>; classes?: Record<string, unknown>; models?: Set<string>};
+
+/**
+ * Without dates, one list of cars (D214): each car rented on its own, and each model a class is booked with ("Fiat
+ * Panda", at the class's price, marked as possibly a similar car).
+ */
+async function browseAllCars(params: PortalBrowseParams, narrowing: CarNarrowing = {}) {
+    const currencies = await configCurrencies(CarRentalConfig, params.companyIds);
+    const companyIds = samePriceCurrencyCompanies(params.companyIds, currencies, params);
+    const [exact, models] = await Promise.all([
+        exactRows(params, companyIds, currencies, narrowing.cars ?? {}),
+        modelRows(params, companyIds, currencies, narrowing.classes ?? {}),
+    ]);
+    return pageOf([...exact, ...models.filter((row) => !narrowing.models || narrowing.models.has(row.item.id))], params);
+}
+
+/**
+ * A "new since" ask in car terms: a model's id is `{class id}~{make}~{model}` (D214), so the models a person keeps are
+ * found through their class, and only those models come back.
+ */
+function carNarrowing(context: PortalNewSinceContext): CarNarrowing {
+    const models = context.ids?.filter((id) => id.includes("~"));
+    return {
+        cars: newSinceClause(context),
+        classes: newSinceClause({since: context.since, ids: models?.map((id) => id.split("~")[0])}),
+        ...(models ? {models: new Set(models)} : {}),
+    };
+}
+
+/** With dates: the models of the classes free for the trip (the free cars' models), each at the class's trip price. */
+async function modelTripRows(classes: AvailableCar[], params: PortalBrowseParams): Promise<CarRow[]> {
+    const companies = [...new Map(classes.map((row) => [row.company.toString(), row.company])).values()];
+    const [cars, ratings] = await Promise.all([
+        classCars(companies, classes.map((row) => row.category)),
+        rentalReviewService.publishedRatingsByCategory(params.companyIds),
+    ]);
+    const query = params.query?.toLowerCase();
+    return classes.flatMap((row) => {
+        const free = cars.filter((car) => row.freeIds.has(String(car._id)));
+        const rating = ratings.get(row.category._id.toString());
+        return classModels(row.category, free)
+            .filter((model) => !query || model.title.toLowerCase().includes(query) || row.category.name.toLowerCase().includes(query))
+            .map((model) => ({
+                company: row.company,
+                currency: row.currency,
+                price: row.total,
+                created: row.category.createdAt?.getTime() ?? 0,
+                item: modelItem(model, row.category, params.languageCode, {amount: row.total, currency: row.currency}, {city: row.city, tripQuery: row.tripQuery, rating: catalogRating(rating?.average, rating?.count)}),
+            }));
+    });
+}
+
+/** With dates, one list of the cars free for the trip (D214): the exact cars and the free models of each class, priced for it. */
+async function browseAllAvailable(params: PortalBrowseParams, trip: RentalPortalTripType) {
+    const companyIds = params.companyIds.slice(0, TRIP_COMPANIES_MAX);
+    const [exact, classes] = await Promise.all([
+        Promise.all(companyIds.map((companyId) => exactTripRows(companyId, trip, params))).then((found) => found.flat()),
+        Promise.all(companyIds.map((companyId) => availableInCompany(companyId, trip, params))).then((found) => found.flat()),
+    ]);
+    const rows = [...exact, ...await modelTripRows(classes, params)];
     // Trip prices are compared only between companies charging in one currency.
-    const comparable = new Set(samePriceCurrencyCompanies(
-        found.map((row) => row.company),
-        new Map(found.map((row) => [row.company.toString(), row.currency])),
-        params,
-    ).map(String));
-    const rows = found
+    const currencies = new Map(rows.flatMap((row) => (row.currency ? [[row.company.toString(), row.currency] as const] : [])));
+    const unique = [...new Map(rows.map((row) => [row.company.toString(), row.company])).values()];
+    const comparable = new Set(samePriceCurrencyCompanies(unique, currencies, params).map(String));
+    return pageOf(rows
         .filter((row) => comparable.has(row.company.toString()))
-        .filter((row) => (params.priceMin == null || row.total >= params.priceMin) && (params.priceMax == null || row.total <= params.priceMax));
-    if (params.sort === "priceAsc") rows.sort((a, b) => a.total - b.total);
-    if (params.sort === "priceDesc") rows.sort((a, b) => b.total - a.total);
-    const items = await catalogItems(rows.slice(params.skip, params.skip + params.limit), (row) => ({
-        kind: "vehicle",
-        id: row.car._id.toString(),
-        title: vehicleListingTitle(row.car),
-        subtitle: carSubtitle(row.car, row.group, params.languageCode),
-        image: carImage(row.car, row.group),
-        price: {amount: row.total, currency: row.currency},
-        city: row.city,
-        section: "carRental",
-        path: `/cars/${row.car._id.toString()}?${row.tripQuery}`,
-    }));
-    return {items, total: rows.length};
+        .filter((row) => (params.priceMin == null || row.price >= params.priceMin) && (params.priceMax == null || row.price <= params.priceMax)), params);
 }
 
 /** The trip of the car filters (`f.pickupDate` …), when all of it is there and valid. */
@@ -319,25 +415,22 @@ export function registerRentalPortalProvider(): void {
         sitePath: "car-rental",
         // As the portal names it: the section (sinfonia `portalSectionName`) and its kinds' tabs (`portalKindName`).
         names: {
-            "en-US": {title: "Car rental", description: "Compare rental companies and book a car for your dates.", kinds: {vehicleCategory: "Cars", vehicle: "Exact cars"}},
-            "sq-AL": {title: "Qiraja e makinave", description: "Krahasoni kompanitë e qirasë dhe rezervoni një makinë për datat tuaja.", kinds: {vehicleCategory: "Makina", vehicle: "Makina të caktuara"}},
-            "it-IT": {title: "Noleggio auto", description: "Confronta i noleggiatori e prenota un'auto per le tue date.", kinds: {vehicleCategory: "Auto", vehicle: "Auto precise"}},
-            "fr-FR": {title: "Location de voitures", description: "Comparez les loueurs et réservez une voiture pour vos dates.", kinds: {vehicleCategory: "Voitures", vehicle: "Voitures précises"}},
-            "de-CH": {title: "Autovermietung", description: "Vergleichen Sie Vermieter und buchen Sie ein Auto für Ihre Daten.", kinds: {vehicleCategory: "Autos", vehicle: "Bestimmte Autos"}},
+            "en-US": {title: "Car rental", description: "Compare rental companies and book a car for your dates.", kinds: {vehicle: "Cars"}},
+            "sq-AL": {title: "Qiraja e makinave", description: "Krahasoni kompanitë e qirasë dhe rezervoni një makinë për datat tuaja.", kinds: {vehicle: "Makina"}},
+            "it-IT": {title: "Noleggio auto", description: "Confronta i noleggiatori e prenota un'auto per le tue date.", kinds: {vehicle: "Auto"}},
+            "fr-FR": {title: "Location de voitures", description: "Comparez les loueurs et réservez une voiture pour vos dates.", kinds: {vehicle: "Voitures"}},
+            "de-CH": {title: "Autovermietung", description: "Vergleichen Sie Vermieter und buchen Sie ein Auto für Ihre Daten.", kinds: {vehicle: "Autos"}},
         },
-        // Car classes ("or similar") and the cars rented on their own (D198).
-        kinds: ["vehicleCategory", "vehicle"],
+        // One list of cars (D214): the cars rented on their own and the models the classes are booked with.
+        kinds: ["vehicle"],
         companyIds: rentalPortalCompanyIds,
         citiesByCompany: (companyIds) => addressCitiesByCompany(RentalLocation, companyIds, {isActive: true}),
         browse(params) {
             const trip = tripOf(params);
-            if (params.kind === "vehicle") return trip ? browseAvailableCars(params, trip) : browseCars(params);
-            return trip ? browseAvailable(params, trip) : browseCategories(params);
+            return trip ? browseAllAvailable(params, trip) : browseAllCars(params);
         },
-        // Classes or cars added after the date (D178), whatever the trip: a saved trip's dates pass, its car filters stay.
-        newSince: (context: PortalNewSinceContext) => context.kind === "vehicle"
-            ? browseCars({...context, sort: "newest", skip: 0}, newSinceClause(context))
-            : browseCategories({...context, sort: "newest", skip: 0}, newSinceClause(context)),
+        // Cars or classes added after the date (D178), whatever the trip: a saved trip's dates pass, its car filters stay.
+        newSince: (context: PortalNewSinceContext) => browseAllCars({...context, sort: "newest", skip: 0}, carNarrowing(context)),
         // A car class's page (D181): `/categories/{slug or id}`, with or without a trip's dates.
         itemAt: async ({scope, companyId, path, languageCode}) => {
             const [page, ref] = itemPagePath(path).segments;
@@ -349,6 +442,14 @@ export function registerRentalPortalProvider(): void {
                 return items[0] ? {item: items[0], schemaType: "Product"} : undefined;
             }
             if (page !== "categories" || !ref) return undefined;
+            // A model of the class (D214): `/categories/{slug or id}?model=Fiat Panda`.
+            const model = itemPagePath(path).query.get("model");
+            if (model) {
+                const params = {kind: "vehicle", scope, companyIds: [companyId], filters: {}, skip: 0, limit: 1, languageCode};
+                const rows = await modelRows(params, [companyId], await configCurrencies(CarRentalConfig, [companyId]), slugOrIdClause(ref));
+                const [item] = await catalogItems(rows.filter((row) => row.item.title.toLowerCase() === model.toLowerCase()).slice(0, 1), (row) => row.item);
+                if (item) return {item, schemaType: "Product"};
+            }
             const {items} = await browseCategories({kind: "vehicleCategory", scope, companyIds: [companyId], filters: {}, skip: 0, limit: 1, languageCode}, slugOrIdClause(ref));
             return items[0] ? {item: items[0], schemaType: "Product"} : undefined;
         },

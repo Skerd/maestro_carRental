@@ -47,6 +47,8 @@ import RentalReservation from "@carRentalModule/database/schemas/rentalReservati
 import {withTenant} from "@coreModule/utilities/endpoints/tenantScope";
 import {localDateOf} from "@coreModule/utilities/time/timeWindows";
 import {buildRentalReport} from "@carRentalModule/utilities/services/rentalReports";
+import {clearPortalProviders, getPortalProvider} from "@coreModule/domain/portal/portalProviderRegistry";
+import {registerRentalPortalProvider} from "@carRentalModule/domain/portal/rentalPortalProvider";
 
 const companyId = new ObjectId();
 const asCompany = <T>(fn: () => PromiseLike<T>): Promise<T> => withTenant(companyId, fn);
@@ -215,12 +217,39 @@ describe("cars rented on their own (D198)", {timeout: 60000}, () => {
             expect.objectContaining({car: expect.objectContaining({_id: listed, title: "BMW 5 Series", dailyRate: 150, depositAmount: 1000})}),
         ]);
         expect(rentalTotal(first.body.data.cars[0].quote.lines)).toBe(300);
+        // A class lists the models of its free cars, never its cars rented on their own (D214).
+        expect(Object.fromEntries(first.body.data.results.map((row: {category: {name: string}; models: {title: string; count: number}[]}) => [row.category.name, row.models])))
+            .toEqual({Premium: [expect.objectContaining({title: "BMW 5 Series", count: 1})], Economy: [expect.objectContaining({title: "Fiat Panda", count: 1})]});
         // Booked exactly, it is no longer offered; a group sold car by car leaves the classes.
         expect((await book({vehicle: listed, expectedTotal: 300})).status).toBe(200);
         await VehicleCategory.updateOne({_id: premium}, {$set: {soldAsClass: false}});
         const second = await publicPost("search", trip());
         expect(second.body.data.results.map((row: {category: {name: string}}) => row.category.name)).toEqual(["Economy"]);
         expect(second.body.data.cars).toEqual([]);
+    }));
+
+    it("lists the portal's cars for a trip as one list: the free exact cars and each class's free models, priced for it (D214)", () => asCompany(async () => {
+        await mongoose.connection.db!.collection("companies").updateOne(
+            {_id: companyId},
+            {$set: {name: "Rent Co", siteSlug: "rent-co", isActive: true, deletedAt: null}},
+            {upsert: true},
+        );
+        registerRentalPortalProvider();
+        try {
+            const provider = getPortalProvider("carRental")!;
+            const filters = {pickupDate: "2027-06-09", pickupTime: "10:00", returnDate: "2027-06-11", returnTime: "10:00"};
+            const list = await provider.browse({kind: "vehicle", scope: {companyId}, companyIds: [companyId], filters, sort: "priceAsc", skip: 0, limit: 20, languageCode: "en-US"});
+            // Economy 2 × 40; the Basel Mercedes and Premium's free BMW at June's 2 × 140; the BMW rented on its own at 2 × 150.
+            // A model opens its class's page naming the model; an exact car opens its own page.
+            expect(list.items.map((item) => [item.title, item.price?.amount, item.path.split("&")[0]])).toEqual([
+                ["Fiat Panda", 80, "/categories/economy?model=Fiat+Panda"],
+                ["Mercedes-Benz E-Class", 280, `/cars/${away}?pickupLocation=${basel}`],
+                ["BMW 5 Series", 280, "/categories/premium?model=BMW+5+Series"],
+                ["BMW 5 Series", 300, `/cars/${listed}?pickupLocation=${zurich}`],
+            ]);
+        } finally {
+            clearPortalProviders();
+        }
     }));
 
     it("leaves a car the platform hid off the site and out of online booking (D191)", () => asCompany(async () => {

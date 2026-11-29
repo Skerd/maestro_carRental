@@ -1,9 +1,9 @@
 import type {ObjectId} from "mongodb";
 import {notHiddenByPlatform} from "@coreModule/database/plugins/platformHiddenPlugin";
-import {publicMediaUrls} from "@coreModule/utilities/media/publicMediaUrl";
+import {publicMediaUrl, publicMediaUrls} from "@coreModule/utilities/media/publicMediaUrl";
 import {nestedEntityToRef} from "@coreModule/utilities/mappers/common.mapper";
 import {effectiveVehicleRates, vehicleListingTitle} from "armonia/src/modules/carRental/helpers/vehicleRates";
-import type {RentalStorefrontCar} from "armonia/src/modules/carRental/api/carRental/public/rentalStorefront/rentalStorefront.response.types";
+import type {RentalStorefrontCar, RentalStorefrontModel} from "armonia/src/modules/carRental/api/carRental/public/rentalStorefront/rentalStorefront.response.types";
 import type {ICarRentalConfig} from "@carRentalModule/database/schemas/carRentalConfig/carRentalConfig";
 import type {IVehicle} from "@carRentalModule/database/schemas/vehicle/vehicle";
 import type {IVehicleCategory} from "@carRentalModule/database/schemas/vehicleCategory/vehicleCategory";
@@ -29,6 +29,49 @@ export async function publicCars(companyId: ObjectId, categories: IVehicleCatego
         {make: 1, model: 1, year: -1},
     );
     return cars.sort((a, b) => (order.get(String(nestedEntityToRef(a.category))) ?? 0) - (order.get(String(nestedEntityToRef(b.category))) ?? 0));
+}
+
+/**
+ * The cars the classes are booked with, as the public sees them (D214): active, not rented on their own, not hidden by
+ * the platform, in one of the classes given. Their models are what the public lists for a class.
+ */
+export async function classCars(companyIds: ObjectId[], classes: IVehicleCategory[]): Promise<IVehicle[]> {
+    if (!classes.length) return [];
+    return vehicleService.find(
+        {company: {$in: companyIds}, listedAlone: {$ne: true}, status: "active", deletedAt: null, ...notHiddenByPlatform(), category: {$in: classes.map((category) => category._id)}},
+        {},
+        undefined,
+        "company category make model listingImages",
+        {make: 1, model: 1},
+    );
+}
+
+/**
+ * A class's cars by model (D214): one entry per make and model ("Fiat Panda"), with how many there are and a listing
+ * photo of one of them, else the class's photo. Booking any of them books the class.
+ */
+export function classModels(category: IVehicleCategory, cars: IVehicle[]): RentalStorefrontModel[] {
+    const byModel = new Map<string, {make: string; model: string; image?: string; count: number}>();
+    for (const car of cars) {
+        if (String(nestedEntityToRef(car.category)) !== String(category._id)) continue;
+        const key = `${car.make.trim().toLowerCase()}|${car.model.trim().toLowerCase()}`;
+        const entry = byModel.get(key) ?? {make: car.make.trim(), model: car.model.trim(), count: 0};
+        entry.count += 1;
+        entry.image ??= car.listingImages?.length ? publicMediaUrl(car.listingImages[0]) : undefined;
+        byModel.set(key, entry);
+    }
+    const classImage = publicMediaUrl(category.images?.[0]);
+    return [...byModel.values()].map((entry) => {
+        const image = entry.image ?? classImage;
+        return {
+            category: category._id.toString(),
+            title: `${entry.make} ${entry.model}`.trim(),
+            make: entry.make,
+            model: entry.model,
+            ...(image ? {image} : {}),
+            count: entry.count,
+        };
+    });
 }
 
 /** A car for the public site: its own name, photos and prices, never its plate or internal photos. */
