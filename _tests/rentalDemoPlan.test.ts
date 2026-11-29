@@ -111,6 +111,19 @@ describe("demo fleet plan", () => {
         }
     });
 
+    it("keeps next year's road tax on file whatever the seed day, so online bookings can cross New Year (TD-B300)", () => {
+        // Seeded on 28 November: without next year's tax every car would lapse on 31 December and nothing could be
+        // booked past it.
+        const day = "2026-11-28";
+        const fleet = demoVehicles(2026);
+        for (const vehicle of fleet) {
+            const roadTax = planVehicleHistory(vehicle, day, vehicle.baseKm).documents.filter((document) => document.type === "road_tax");
+            const nextYear = roadTax.find((document) => document.expiresAt === "2027-12-31");
+            expect(nextYear, `car ${vehicle.index}`).toBeDefined();
+            expect(nextYear!.issuedAt <= day).toBe(true);
+        }
+    });
+
     it("returns the same plan for the same day", () => {
         expect(planDemoBookings(demoVehicles(2026), today)).toEqual(bookings);
     });

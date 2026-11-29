@@ -301,10 +301,10 @@ export function planVehicleHistory(vehicle: DemoVehicle, today: string, finalKm:
         },
         {type: "road_tax", documentNumber: `TQ-${year}-${3_000 + i}`, issuer: "Bashkia", issuedAt: `${year}-01-05`, expiresAt: `${year}-12-31`, status: "active"},
     ];
-    if (today >= `${year}-12-01`) {
-        // Next year's tax is paid in December, so a rental over New Year still has a valid one.
-        documents.push({type: "road_tax", documentNumber: `TQ-${year + 1}-${3_000 + i}`, issuer: "Bashkia", issuedAt: `${year}-12-01`, expiresAt: `${year + 1}-12-31`, status: "active"});
-    }
+    // Next year's tax is on file too, so online booking (up to a year ahead) can always cross New Year (TD-B300): paid
+    // on 1 December, or early when the demo is seeded before then.
+    const nextTaxPaid = today >= `${year}-12-01` ? `${year}-12-01` : today;
+    documents.push({type: "road_tax", documentNumber: `TQ-${year + 1}-${3_000 + i}`, issuer: "Bashkia", issuedAt: nextTaxPaid, expiresAt: `${year + 1}-12-31`, status: "active"});
     if (i % 3 === 0) {
         documents.push({
             type: "technical_inspection", documentNumber: `KT-${200_000 + i * 389 - 1}`, issuer: "Qendra e Kontrollit Teknik",
