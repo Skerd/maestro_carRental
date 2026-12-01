@@ -15,6 +15,14 @@ import {companySiteUrl, portalAccountUrl} from "@coreModule/utilities/marketing/
 
 import {currencyService} from "@coreModule/database/schemas/currency/currency.service";
 import {companyService} from "@coreModule/database/schemas/company/company.service";
+import {defaultRoleSuffix} from "@coreModule/database/schemas/role/role.defaults";
+import {roleService} from "@coreModule/database/schemas/role/role.service";
+import {userService} from "@coreModule/database/schemas/user/user.service";
+import {escapeRegex} from "@coreModule/utilities/helpers";
+import {carRentalDefaultRoles} from "@carRentalModule/database/schemas/role/carRental.role.defaults";
+
+const RENTAL_MANAGER = carRentalDefaultRoles.find((role) => role.slug === "rental_manager");
+const RENTAL_MANAGER_SUFFIX = RENTAL_MANAGER ? defaultRoleSuffix(RENTAL_MANAGER) : undefined;
 function formatLocal(date: Date, timeZone: string, languageCode: string): string {
     return new Intl.DateTimeFormat(languageCode, {timeZone, dateStyle: "medium", timeStyle: "short"}).format(date);
 }
@@ -83,10 +91,25 @@ export async function notifyRentalCustomer(
 
 type RentalNotificationCode = (typeof NotificationEventCodes)[keyof typeof NotificationEventCodes];
 
-/** The staff listed in the rental settings to alert. */
+/**
+ * Who hears about bookings and the fleet: the staff listed in the rental settings, else the company's admins and Rental
+ * Managers, so a company that never set the list still learns about new bookings and expiring papers (TD-B303), as the
+ * dental clinic does.
+ */
 async function staffReceiverIds(companyId: ObjectId, languageCode: string): Promise<string[]> {
     const config = await carRentalConfigService.findForCompany(companyId, {languageCode});
-    return (config?.notifyUsers ?? []).map((user) => String(nestedEntityToRef(user)));
+    const listed = (config?.notifyUsers ?? []).map((user) => String(nestedEntityToRef(user)));
+    if (listed.length) return listed;
+    const roles = await roleService.find(
+        {company: companyId, $or: [{isAdmin: true}, ...(RENTAL_MANAGER_SUFFIX ? [{slug: {$regex: `${escapeRegex(RENTAL_MANAGER_SUFFIX)}$`}}] : [])]},
+        {}, undefined, "_id",
+    );
+    if (!roles.length) return [];
+    const staff = await userService.find(
+        {roles: {$elemMatch: {company: companyId, active: "active", roles: {$in: roles.map((role) => role._id)}}}},
+        {}, undefined, "_id",
+    );
+    return staff.map((user) => user._id.toString());
 }
 
 /** In-app alert to the staff listed in the rental settings. */

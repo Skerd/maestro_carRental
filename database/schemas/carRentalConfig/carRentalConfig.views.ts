@@ -697,6 +697,7 @@ export const carRentalConfigEditFormView: ViewConfig = {
                         name: "notifyUsers",
                         widget: "#ObjectIdChipsInput",
                         label: "form.notifyUsersLabel",
+                        description: "form.notifyUsersDescription",
                         widgetProps: {
                             apiUrl: "/api/company/users/select",
                             placeholderKey: "form.selectUser",
