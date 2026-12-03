@@ -257,6 +257,7 @@ const vehicleCheckSchema = {
     },
     notes: {type: SchemaTypes.String},
     photos: {
+        mediaKind: "image",
         type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
         default: [],
         refAllowlist: MediaSimpleSnippet,

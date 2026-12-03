@@ -81,6 +81,7 @@ const VehicleDamageSchema = new Schema<IVehicleDamage>(
         },
         description: {type: SchemaTypes.String, required: true, minlength: 1, maxlength: VEHICLE_RECORD_NOTES_MAX, dynamicTableConfiguration: {hideColumn: true}},
         photos: {
+            mediaKind: "image",
             type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
             default: [],
             refAllowlist: MediaSimpleSnippet,

@@ -249,6 +249,7 @@ const VehicleSchema = new Schema<IVehicle>(
             },
         },
         images: {
+            mediaKind: "image",
             type: [{
                 type: SchemaTypes.ObjectId,
                 ref: "Media"
@@ -322,6 +323,7 @@ const VehicleSchema = new Schema<IVehicle>(
             dynamicTableConfiguration: {hideColumn: true},
         },
         listingImages: {
+            mediaKind: "image",
             type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
             default: [],
             refAllowlist: MediaSimpleSnippet,

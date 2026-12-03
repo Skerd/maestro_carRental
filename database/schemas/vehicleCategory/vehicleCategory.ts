@@ -99,6 +99,7 @@ const VehicleCategorySchema = new Schema<IVehicleCategory>(
             dynamicTableConfiguration: {hideColumn: true},
         },
         images: {
+            mediaKind: "image",
             type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
             default: [],
             refAllowlist: MediaSimpleSnippet,
