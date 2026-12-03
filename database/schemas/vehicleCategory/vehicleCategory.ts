@@ -110,6 +110,7 @@ const VehicleCategorySchema = new Schema<IVehicleCategory>(
         },
         videos: {
             type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
+            mediaKind: "video",
             default: [],
             refAllowlist: MediaSimpleSnippet,
             dynamicTableConfiguration: {

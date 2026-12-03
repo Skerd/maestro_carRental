@@ -262,6 +262,7 @@ const VehicleSchema = new Schema<IVehicle>(
             },
         },
         videos: {
+            mediaKind: "video",
             type: [{
                 type: SchemaTypes.ObjectId,
                 ref: "Media"

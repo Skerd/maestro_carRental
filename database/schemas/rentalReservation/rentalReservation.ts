@@ -262,6 +262,7 @@ const vehicleCheckSchema = {
         refAllowlist: MediaSimpleSnippet,
     },
     videos: {
+        mediaKind: "video",
         type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
         default: [],
         refAllowlist: MediaSimpleSnippet,
