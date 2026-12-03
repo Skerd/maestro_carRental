@@ -12,16 +12,19 @@ import {vehicleDamagesToSelect} from "@carRentalModule/utilities/mappers/vehicle
 import {assertCompanyVehicle, damageReported} from "@carRentalModule/utilities/services/vehicleRecords";
 import {mediaUploadMW} from "@coreModule/utilities/middlewares/mediaUploadMW";
 import {VehicleDamageActions} from "@carRentalModule/database/schemas/vehicleDamage/vehicleDamage.actions";
-import {VEHICLE_DAMAGE_PHOTOS_MAX, VehicleDamageSchemaDef} from "armonia/src/modules/carRental/api/carRental/private/vehicleDamage/vehicleDamage.schema-def";
+import {VEHICLE_DAMAGE_PHOTOS_MAX, VEHICLE_DAMAGE_VIDEOS_MAX, VehicleDamageSchemaDef} from "armonia/src/modules/carRental/api/carRental/private/vehicleDamage/vehicleDamage.schema-def";
 
 import {rentalReservationService} from "@carRentalModule/database/schemas/rentalReservation/rentalReservation.service";
 import {vehicleInsuranceService} from "@carRentalModule/database/schemas/vehicleInsurance/vehicleInsurance.service";
 import {vehicleMaintenanceService} from "@carRentalModule/database/schemas/vehicleMaintenance/vehicleMaintenance.service";
 import {withRentalCurrency} from "@carRentalModule/utilities/services/rentalCurrency";
-const photosUpload = mediaUploadMW({
-    fields: {photos: VEHICLE_DAMAGE_PHOTOS_MAX},
-    fieldMimeTypes: {photos: ["image/jpeg", "image/png", "image/webp"]},
-    maxFileSize: 20 * 1024 * 1024,
+const mediaUpload = mediaUploadMW({
+    fields: {photos: VEHICLE_DAMAGE_PHOTOS_MAX, videos: VEHICLE_DAMAGE_VIDEOS_MAX},
+    fieldMimeTypes: {
+        photos: ["image/jpeg", "image/png", "image/webp"],
+        videos: ["video/mp4", "video/webm", "video/quicktime"],
+    },
+    maxFileSize: 250 * 1024 * 1024,
 });
 
 /** A damage tied to a booking must be on the car of that booking, in the same company. */
@@ -77,8 +80,8 @@ export const {router} = createCrudRouter({
     selectProjection: "_id area severity reportedAt",
     actions: VehicleDamageActions,
     defaultSort: {reportedAt: -1},
-    createMiddleware: [photosUpload],
-    editMiddleware: [photosUpload],
+    createMiddleware: [mediaUpload],
+    editMiddleware: [mediaUpload],
     buildCreateData: async (params: any) => {
         const {company, session, languageCode} = params;
         const ctx = {companyId: company._id, session, languageCode};

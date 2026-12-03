@@ -115,6 +115,7 @@ export type IRentalVehicleCheck = {
     fuelLevel: (typeof RENTAL_FUEL_LEVELS)[number];
     notes?: string;
     photos: (IMedia | Types.ObjectId)[];
+    videos: (IMedia | Types.ObjectId)[];
 };
 
 /**
@@ -256,6 +257,11 @@ const vehicleCheckSchema = {
     },
     notes: {type: SchemaTypes.String},
     photos: {
+        type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
+        default: [],
+        refAllowlist: MediaSimpleSnippet,
+    },
+    videos: {
         type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
         default: [],
         refAllowlist: MediaSimpleSnippet,

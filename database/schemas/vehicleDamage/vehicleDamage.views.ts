@@ -5,6 +5,7 @@ import {
     VEHICLE_DAMAGE_CLAIM_NUMBER_MAX,
     VEHICLE_DAMAGE_PHOTOS_MAX,
     VEHICLE_DAMAGE_SEVERITIES,
+    VEHICLE_DAMAGE_VIDEOS_MAX,
 } from "armonia/src/modules/carRental/api/carRental/private/vehicleDamage/vehicleDamage.schema-def";
 import {VEHICLE_RECORD_NOTES_MAX} from "armonia/src/modules/carRental/api/carRental/private/vehicle/vehicle.schema-def";
 
@@ -32,12 +33,13 @@ export const vehicleDamageSheetView: ViewConfig = {
                     children: [
                         {
                             render: "#GalleryCarousel",
-                            permissions: {read: "photos"},
+                            permissions: {readAny: ["photos", "videos"]},
                             field: {
                                 name: "photos",
                                 widget: "#GalleryCarousel",
                                 widgetProps: {
                                     imageGalleryField: "photos",
+                                    videoGalleryField: "videos",
                                     showThumbnails: false,
                                     allowFullScreen: false,
                                     coverAfterFirst: false,
@@ -505,6 +507,19 @@ const vehicleDamageCreateFormNodes: ViewConfig["nodes"] = [
                     },
                 },
             },
+            {
+                render: "#Field",
+                field: {
+                    name: "videos",
+                    widget: "#MediaField",
+                    label: "form.videosLabel",
+                    widgetProps: {
+                        mediaType: "video",
+                        mode: "multiple",
+                        maxCount: VEHICLE_DAMAGE_VIDEOS_MAX,
+                    },
+                },
+            },
         ],
     },
     {
@@ -697,8 +712,8 @@ const vehicleDamageEditFormNodes: ViewConfig["nodes"] = [
         render: "#TitleWithCollapse",
         props: {title: "form.detailsSectionTitle"},
         permissions: {
-            readAny: ["description", "photos"],
-            writeAny: ["description", "photos"],
+            readAny: ["description", "photos", "videos"],
+            writeAny: ["description", "photos", "videos"],
         },
         children: [
             {
@@ -729,6 +744,20 @@ const vehicleDamageEditFormNodes: ViewConfig["nodes"] = [
                         mediaType: "image",
                         mode: "multiple",
                         maxCount: VEHICLE_DAMAGE_PHOTOS_MAX,
+                    },
+                },
+            },
+            {
+                render: "#Field",
+                permissions: {read: "videos", write: "videos"},
+                field: {
+                    name: "videos",
+                    widget: "#MediaField",
+                    label: "form.videosLabel",
+                    widgetProps: {
+                        mediaType: "video",
+                        mode: "multiple",
+                        maxCount: VEHICLE_DAMAGE_VIDEOS_MAX,
                     },
                 },
             },

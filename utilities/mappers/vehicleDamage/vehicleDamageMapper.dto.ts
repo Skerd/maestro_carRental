@@ -21,6 +21,7 @@ export function vehicleDamageToDTO(damage: IVehicleDamage): VehicleDamage {
         severity: damage.severity,
         description: damage.description,
         photos: damage.photos?.length ? damage.photos.map(mapMedia).filter((media) => media !== undefined) : undefined,
+        videos: damage.videos?.length ? damage.videos.map(mapMedia).filter((media) => media !== undefined) : undefined,
         status: damage.status,
         estimatedCost: damage.estimatedCost,
         repair: mapSnippet<VehicleMaintenanceSimple>()(damage.repair, VehicleMaintenanceSimpleSnippet),

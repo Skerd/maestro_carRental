@@ -45,6 +45,7 @@ vi.mock("armonia/src/modules/finance/helpers/cardPaymentAvailability", () => ({C
 
 import {allPermissionTags, appFor, callerHeader, type TestCaller} from "@coreModule/_tests/httpHarness";
 import Currency from "@coreModule/database/schemas/currency/currency";
+import Media from "@coreModule/database/schemas/media/media";
 import PaymentTransaction from "@financeModule/database/schemas/paymentTransaction/paymentTransaction";
 import * as reservationRoute from "@carRentalModule/api/carRental/private/rentalReservation";
 import * as vehicleRoute from "@carRentalModule/api/carRental/private/checked/vehicle";
@@ -593,18 +594,30 @@ describe("on the road", {timeout: 60000}, () => {
         const refused = await action("handover", {_id: id, odometerKm: 12000, fuelLevel: "full", acknowledgedDamages: [fixed._id.toString()]});
         expect(refused.body.error_code).toBe("vehicle_damage_reservation_mismatch");
         expect((await action("handover", {_id: id, odometerKm: 12000, fuelLevel: "full", photos: [new ObjectId().toString()]})).body.error_code).toBe("rental_media_not_found");
+        expect((await action("handover", {_id: id, odometerKm: 12000, fuelLevel: "full", videos: [new ObjectId().toString()]})).body.error_code).toBe("rental_media_not_found");
 
-        const handedOver = await action("handover", {_id: id, odometerKm: 12000, fuelLevel: "full", acknowledgedDamages: [scratch._id.toString()]});
+        // Videos sent with a check are kept on it, and those of a damage found at the return on its report.
+        const clip = () => Media.create({
+            type: "video", fileName: "f.mp4", originalName: "f.mp4", fileId: new ObjectId(), mimeType: "video/mp4",
+            company: companyId, createdBy: userId, metadata: {size: 1, extension: "mp4", mime: "video/mp4", safeCheckedFlag: true},
+        });
+        const [handoverClip, returnClip, damageClip] = [await clip(), await clip(), await clip()];
+
+        const handedOver = await action("handover", {_id: id, odometerKm: 12000, fuelLevel: "full", acknowledgedDamages: [scratch._id.toString()], videos: [handoverClip.id]});
         expect(handedOver.body.handover.acknowledgedDamages).toEqual([scratch._id.toString()]);
         expect(handedOver.body.agreement).toEqual({});
 
         const returned = await action("returnVehicle", {
-            _id: id, odometerKm: 12400, fuelLevel: "full",
-            newDamages: [{area: "left", severity: "moderate", description: "Door dent", estimatedCost: 300}],
+            _id: id, odometerKm: 12400, fuelLevel: "full", videos: [returnClip.id],
+            newDamages: [{area: "left", severity: "moderate", description: "Door dent", estimatedCost: 300, videos: [damageClip.id]}],
         });
         expect(returned.body.returnInfo.damageNoted).toBe(true);
         const filed = await VehicleDamage.findOne({reservation: id});
         expect(filed).toMatchObject({area: "left", severity: "moderate", status: "open", estimatedCost: 300});
+        expect(filed!.videos.map(String)).toEqual([damageClip.id]);
+        const checked = (await RentalReservation.findById(id))!;
+        expect(checked.handover!.videos.map(String)).toEqual([handoverClip.id]);
+        expect(checked.returnInfo!.videos.map(String)).toEqual([returnClip.id]);
 
         const pdf = await generateRentalAgreementPdf((await RentalReservation.findById(id))!, "en-US");
         expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");

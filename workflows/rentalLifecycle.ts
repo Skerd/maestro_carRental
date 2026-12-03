@@ -175,7 +175,7 @@ export async function cancelRentalReservation(
 }
 
 /**
- * What staff record when the car leaves or comes back; photos are uploaded media ids.
+ * What staff record when the car leaves or comes back; photos and videos are uploaded media ids.
  * `now` defaults to the present (the demo seed replays past dates).
  */
 type VehicleCheckInput = Pick<
@@ -183,6 +183,7 @@ type VehicleCheckInput = Pick<
     "odometerKm" | "fuelLevel" | "notes"
 > & {
     photos?: MediaIdsInput;
+    videos?: MediaIdsInput;
     by?: ObjectId;
     now?: Date;
     /** No customer email (the demo seed replays bookings of made-up customers). */
@@ -236,8 +237,9 @@ export async function handOverRentalReservation(
     if (vehicle) {
         await assertVehiclePapersValid({_id: vehicle._id, plate: vehicle.plate}, {from: now, until: reservation.returnAt}, {companyId, session: ctx.session, languageCode: ctx.languageCode});
     }
-    const [photos, acknowledgedDamages, [signature]] = await Promise.all([
+    const [photos, videos, acknowledgedDamages, [signature]] = await Promise.all([
         companyMediaIds(input.photos, companyId, ctx),
+        companyMediaIds(input.videos, companyId, ctx),
         acknowledgedDamageIds(
             input.acknowledgedDamages,
             reservation,
@@ -258,6 +260,7 @@ export async function handOverRentalReservation(
         fuelLevel: input.fuelLevel,
         notes: input.notes,
         photos,
+        videos,
         acknowledgedDamages,
     };
     reservation.agreement = signature
@@ -303,7 +306,10 @@ export async function returnRentalReservation(
     assertStatus(reservation, ["in_progress"], ctx.languageCode);
     const now = input.now ?? new Date();
     const companyId = nestedEntityToRef(reservation.company)!;
-    const photos = await companyMediaIds(input.photos, companyId, ctx);
+    const [photos, videos] = await Promise.all([
+        companyMediaIds(input.photos, companyId, ctx),
+        companyMediaIds(input.videos, companyId, ctx),
+    ]);
     const newDamages = input.newDamages ?? [];
     await recordReturnDamages(reservation, newDamages, {companyId, now}, ctx);
 
@@ -338,6 +344,7 @@ export async function returnRentalReservation(
         fuelLevel: input.fuelLevel,
         notes: input.notes,
         photos,
+        videos,
         damageNoted: (input.damageNoted ?? false) || newDamages.length > 0,
     };
     reservation.timeline.push({event: "returned", at: now, by: input.by});

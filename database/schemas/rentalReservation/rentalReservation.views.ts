@@ -736,7 +736,7 @@ export const rentalReservationSheetView: ViewConfig = {
                     field: {
                         name: "handover.photos",
                         widget: "#SheetMediaFilesStrip",
-                        widgetProps: {canDownload: true, canRemove: false},
+                        widgetProps: {combineFromFields: ["handover.photos", "handover.videos"], canDownload: true, canRemove: false},
                     },
                 },
                 {
@@ -745,7 +745,7 @@ export const rentalReservationSheetView: ViewConfig = {
                     field: {
                         name: "returnInfo.photos",
                         widget: "#SheetMediaFilesStrip",
-                        widgetProps: {canDownload: true, canRemove: false},
+                        widgetProps: {combineFromFields: ["returnInfo.photos", "returnInfo.videos"], canDownload: true, canRemove: false},
                     },
                 },
             ],

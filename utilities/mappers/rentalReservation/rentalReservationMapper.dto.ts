@@ -45,6 +45,7 @@ function vehicleCheck(check: IRentalVehicleCheck | undefined) {
         fuelLevel: check.fuelLevel,
         notes: check.notes,
         photos: check.photos?.length ? check.photos.map(mapMedia).filter((media) => media !== undefined) : undefined,
+        videos: check.videos?.length ? check.videos.map(mapMedia).filter((media) => media !== undefined) : undefined,
     };
 }
 

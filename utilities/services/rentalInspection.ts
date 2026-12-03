@@ -56,7 +56,10 @@ export async function recordReturnDamages(
     ctx: InspectionCtx,
 ): Promise<void> {
     for (const damage of damages) {
-        const photos = await companyMediaIds(damage.photos, input.companyId, ctx);
+        const [photos, videos] = await Promise.all([
+            companyMediaIds(damage.photos, input.companyId, ctx),
+            companyMediaIds(damage.videos, input.companyId, ctx),
+        ]);
         const data: CreateInput<IVehicleDamage> = {
             company: input.companyId,
             vehicle: reservation.vehicle,
@@ -66,6 +69,7 @@ export async function recordReturnDamages(
             severity: damage.severity,
             description: damage.description,
             photos,
+            videos,
             status: "open",
             ...(damage.estimatedCost !== undefined ? {estimatedCost: damage.estimatedCost} : {}),
         };

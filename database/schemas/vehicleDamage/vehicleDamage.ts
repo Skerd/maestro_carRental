@@ -37,6 +37,7 @@ export interface IVehicleDamage extends Document, IOwnershipPluginFields, ISoftD
     severity: (typeof VEHICLE_DAMAGE_SEVERITIES)[number];
     description: string;
     photos: IMedia[];
+    videos: IMedia[];
     status: (typeof VEHICLE_DAMAGE_STATUSES)[number];
     estimatedCost?: number;
     /** The repair record that fixes it; its cost is the repair cost. Set by the scheduleRepair action. */
@@ -80,6 +81,12 @@ const VehicleDamageSchema = new Schema<IVehicleDamage>(
         },
         description: {type: SchemaTypes.String, required: true, minlength: 1, maxlength: VEHICLE_RECORD_NOTES_MAX, dynamicTableConfiguration: {hideColumn: true}},
         photos: {
+            type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
+            default: [],
+            refAllowlist: MediaSimpleSnippet,
+            dynamicTableConfiguration: {sortable: false, filterable: false, hideColumn: true},
+        },
+        videos: {
             type: [{type: SchemaTypes.ObjectId, ref: "Media"}],
             default: [],
             refAllowlist: MediaSimpleSnippet,

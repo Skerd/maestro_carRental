@@ -348,6 +348,7 @@ export class RentalReservationActions {
             fuelLevel,
             notes,
             photos,
+            videos,
             acknowledgedDamages,
             signature,
             signerName,
@@ -359,6 +360,7 @@ export class RentalReservationActions {
                 fuelLevel,
                 notes,
                 photos,
+                videos,
                 acknowledgedDamages,
                 signature,
                 signerName,
@@ -427,6 +429,7 @@ export class RentalReservationActions {
             damageNoted,
             extraCharges,
             photos,
+            videos,
             newDamages,
         } = params;
         await returnRentalReservation(
@@ -438,6 +441,7 @@ export class RentalReservationActions {
                 damageNoted,
                 extraCharges,
                 photos,
+                videos,
                 newDamages,
                 by: new ObjectId(params.actionUserCtx.userId),
             },
